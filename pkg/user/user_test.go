@@ -60,4 +60,18 @@ func TestLibraryRestricted(t *testing.T) {
 	if (User{Role: RoleAdmin, Libraries: []string{"/a"}}).LibraryRestricted() {
 		t.Error("admin must never be restricted")
 	}
+	if !Anonymous.LibraryRestricted() {
+		t.Error("anonymous must be restricted")
+	}
+}
+
+func TestAnonymousHasNoRole(t *testing.T) {
+	for _, r := range AllRoles {
+		if Anonymous.Role.AtLeast(r) {
+			t.Errorf("anonymous must not have role %s", r)
+		}
+	}
+	if Anonymous.IsAdmin() {
+		t.Error("anonymous must not be admin")
+	}
 }

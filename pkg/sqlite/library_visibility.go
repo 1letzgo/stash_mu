@@ -245,3 +245,14 @@ func checkVisible(ctx context.Context, table string, id int) error {
 	}
 	return nil
 }
+
+// isVisible returns true if the object is visible to the current user. It
+// is used by lookups by id, so that users restricted to specific libraries
+// cannot read objects outside them.
+func isVisible(ctx context.Context, table string, id int) (bool, error) {
+	err := checkVisible(ctx, table, id)
+	if errors.Is(err, ErrNotVisible) {
+		return false, nil
+	}
+	return err == nil, err
+}

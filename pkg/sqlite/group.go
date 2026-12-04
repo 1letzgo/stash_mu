@@ -299,6 +299,10 @@ func (qb *GroupStore) Destroy(ctx context.Context, id int) error {
 
 // returns nil, nil if not found
 func (qb *GroupStore) Find(ctx context.Context, id int) (*models.Group, error) {
+	if visible, err := isVisible(ctx, groupTable, id); err != nil || !visible {
+		return nil, err
+	}
+
 	ret, err := qb.find(ctx, id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil

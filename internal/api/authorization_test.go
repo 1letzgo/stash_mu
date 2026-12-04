@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -133,6 +134,11 @@ func TestAuthorizeRootField(t *testing.T) {
 		{"viewer logging", viewer, rootSubscription, "loggingSubscribe", nil, false},
 
 		{"non-root object", viewer, "Scene", "files", nil, true},
+
+		{"anonymous find scenes", user.Anonymous, rootQuery, "findScenes", nil, false},
+		{"anonymous configuration", user.Anonymous, rootQuery, "configuration", nil, false},
+		{"anonymous add play", user.Anonymous, rootMutation, "sceneAddPlay", nil, false},
+		{"anonymous jobs", user.Anonymous, rootSubscription, "jobsSubscribe", nil, false},
 	}
 
 	for _, tt := range tests {
@@ -149,5 +155,18 @@ func TestAuthorizeRootField(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestRequireRoleWithoutUser(t *testing.T) {
+	// a context without a user must be denied, not treated as the System user
+	err := requireRole(context.Background(), user.RoleViewer)
+	if !errors.Is(err, ErrForbidden) {
+		t.Errorf("expected ErrForbidden, got %v", err)
+	}
+
+	ctx := user.WithUser(context.Background(), user.User{ID: 2, Role: user.RoleAdmin})
+	if err := requireRole(ctx, user.RoleAdmin); err != nil {
+		t.Errorf("admin denied: %v", err)
 	}
 }

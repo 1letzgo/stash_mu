@@ -156,6 +156,13 @@ func (qb *UserStore) Destroy(ctx context.Context, id int) error {
 		}
 	}
 
+	// private saved filters - shared filters have no user and are kept. User
+	// ids may be reused, so the filters must not survive the user.
+	stmt := fmt.Sprintf("DELETE FROM %s WHERE user_id = ?", savedFilterTable)
+	if _, err := dbWrapper.Exec(ctx, stmt, id); err != nil {
+		return fmt.Errorf("deleting saved filters: %w", err)
+	}
+
 	return qb.destroyExisting(ctx, []int{id})
 }
 

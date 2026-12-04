@@ -118,9 +118,13 @@ func (t *ImportTask) Start(ctx context.Context) {
 
 	if t.Reset {
 		// user accounts are not part of the metadata export - keep them
-		users := GetInstance().Users.All()
+		users, err := GetInstance().Users.List()
+		if err != nil {
+			logger.Errorf("Error reading user accounts, not resetting database: %v", err)
+			return
+		}
 
-		err := t.resetter.Reset()
+		err = t.resetter.Reset()
 
 		if err != nil {
 			logger.Errorf("Error resetting database: %v", err)

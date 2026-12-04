@@ -271,3 +271,31 @@ func TestUserScopedSavedFilters(t *testing.T) {
 		return nil
 	})
 }
+
+func TestUserDestroyRemovesSavedFilters(t *testing.T) {
+	withRollbackTxn(func(ctx context.Context) error {
+		now := time.Now()
+		u := &models.User{Username: "filterowner", PasswordHash: "x", Role: user.RoleViewer, CreatedAt: now, UpdatedAt: now}
+		if !assert.NoError(t, db.User.Create(ctx, u)) {
+			return nil
+		}
+		uCtx := user.WithUser(ctx, user.User{ID: u.ID, Username: u.Username, Role: u.Role})
+
+		private := &models.SavedFilter{Mode: models.FilterModeScenes, Name: "private of deleted", UserID: &u.ID}
+		assert.NoError(t, db.SavedFilter.Create(uCtx, private))
+		shared := &models.SavedFilter{Mode: models.FilterModeScenes, Name: "shared survives"}
+		assert.NoError(t, db.SavedFilter.Create(ctx, shared))
+
+		assert.NoError(t, db.User.Destroy(ctx, u.ID))
+
+		// a new user reusing the id must not inherit the filter
+		found, err := db.SavedFilter.Find(uCtx, private.ID)
+		assert.NoError(t, err)
+		assert.Nil(t, found, "private filter must be deleted with its user")
+
+		found, err = db.SavedFilter.Find(ctx, shared.ID)
+		assert.NoError(t, err)
+		assert.NotNil(t, found, "shared filter must be kept")
+		return nil
+	})
+}

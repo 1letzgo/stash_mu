@@ -169,9 +169,12 @@ func authenticateHandler() func(http.Handler) http.Handler {
 			}
 
 			ctx = session.SetCurrentUserID(ctx, userID)
-			if userID != "" || !c.HasCredentials() {
-				ctx = user.WithUser(ctx, principal)
+			if userID == "" && c.HasCredentials() {
+				// unauthenticated request to an allowed path such as the
+				// login page - never fall back to the System user
+				principal = user.Anonymous
 			}
+			ctx = user.WithUser(ctx, principal)
 
 			r = r.WithContext(ctx)
 

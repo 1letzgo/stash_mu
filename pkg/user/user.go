@@ -83,8 +83,12 @@ func (u User) IsAdmin() bool {
 }
 
 // LibraryRestricted returns true if the user may only access the content of
-// specific libraries.
+// specific libraries. Users without a valid role (such as Anonymous) are
+// always restricted; with no libraries they may access no content at all.
 func (u User) LibraryRestricted() bool {
+	if !u.Role.IsValid() {
+		return true
+	}
 	return !u.IsAdmin() && len(u.Libraries) > 0
 }
 
@@ -94,6 +98,11 @@ var System = User{
 	ID:   SystemUserID,
 	Role: RoleAdmin,
 }
+
+// Anonymous is the principal of requests that are not authenticated, such as
+// requests for the login page. It has no role, so it is denied every
+// permission and may not see any content.
+var Anonymous = User{}
 
 type ctxKey struct{}
 
@@ -112,7 +121,10 @@ func FromContext(ctx context.Context) (User, bool) {
 }
 
 // Current returns the user stored in the context, or the System user if none
-// is present.
+// is present. Requests always carry a user (see the authentication handler);
+// contexts without one belong to background operations, which act as the
+// System user. Permission checks must use FromContext instead, so that a
+// missing user is denied.
 func Current(ctx context.Context) User {
 	if u, ok := FromContext(ctx); ok {
 		return u

@@ -367,6 +367,10 @@ func (qb *TagStore) Destroy(ctx context.Context, id int) error {
 
 // returns nil, nil if not found
 func (qb *TagStore) Find(ctx context.Context, id int) (*models.Tag, error) {
+	if visible, err := isVisible(ctx, tagTable, id); err != nil || !visible {
+		return nil, err
+	}
+
 	ret, err := qb.find(ctx, id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil

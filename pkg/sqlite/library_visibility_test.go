@@ -116,6 +116,26 @@ func TestLibraryVisibility(t *testing.T) {
 		assert.NoError(t, err)
 		assert.Len(t, performers, 1)
 
+		// ... and from lookups by id
+		p, err := db.Performer.Find(restricted, performerB.ID)
+		assert.NoError(t, err)
+		assert.Nil(t, p, "performer without visible content must not be found by id")
+		p, err = db.Performer.Find(ctx, performerB.ID)
+		assert.NoError(t, err)
+		assert.NotNil(t, p)
+
+		// restricted users can still create objects (they are returned by create)
+		created := models.NewPerformer()
+		created.Name = "libtest performer created"
+		assert.NoError(t, db.Performer.Create(restricted, &models.CreatePerformerInput{Performer: &created}))
+		assert.NotZero(t, created.ID)
+
+		// anonymous principals see nothing
+		anonymous := user.WithUser(ctx, user.Anonymous)
+		s, err = db.Scene.Find(anonymous, sceneA.ID)
+		assert.NoError(t, err)
+		assert.Nil(t, s)
+
 		// writes to hidden objects are rejected
 		title := "changed"
 		_, err = db.Scene.UpdatePartial(restricted, sceneB.ID, models.ScenePartial{Title: models.NewOptionalString(title)})

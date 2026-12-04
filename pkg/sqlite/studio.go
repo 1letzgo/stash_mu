@@ -341,6 +341,10 @@ func (qb *StudioStore) Destroy(ctx context.Context, id int) error {
 
 // returns nil, nil if not found
 func (qb *StudioStore) Find(ctx context.Context, id int) (*models.Studio, error) {
+	if visible, err := isVisible(ctx, studioTable, id); err != nil || !visible {
+		return nil, err
+	}
+
 	ret, err := qb.find(ctx, id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil

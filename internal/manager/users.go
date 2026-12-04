@@ -55,49 +55,36 @@ func (s *UserService) Invalidate() {
 	s.users = nil
 }
 
-func (s *UserService) snapshot() []models.User {
+// snapshot returns the cached users, loading them if required.
+//
+// It returns nil, nil if the database is not available yet (for example
+// while a migration is pending), in which case the legacy credentials in the
+// config file apply. It returns an error if the users could not be loaded;
+// callers must then deny access rather than fall back to the legacy
+// credentials. Errors are not cached, so the next call tries again.
+func (s *UserService) snapshot() ([]models.User, error) {
 	s.mu.RLock()
 	if s.loaded {
 		defer s.mu.RUnlock()
-		return s.users
+		return s.users, nil
 	}
 	s.mu.RUnlock()
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.loaded {
-		return s.users
+		return s.users, nil
 	}
 
 	if s.dbReady == nil || s.dbReady() != nil {
 		// database not available (yet) - fall back to legacy credentials
-		return nil
+		return nil, nil
 	}
 
-	var users []*models.User
-	ctx := context.Background()
-	if err := s.Repository.WithTxn(ctx, func(ctx context.Context) error {
-		var err error
-		users, err = s.Repository.User.All(ctx)
-		if err != nil {
-			return err
-		}
-
-		if len(users) == 0 {
-			// credentials may have been set in the config file (by setup, the
-			// legacy settings or manually) - create the primary admin user
-			primary, err := s.createPrimaryFromConfig(ctx)
-			if err != nil {
-				return err
-			}
-			if primary != nil {
-				users = append(users, primary)
-			}
-		}
-		return nil
-	}); err != nil {
+	users, err := s.load(context.Background())
+	if err != nil {
 		logger.Errorf("loading users: %v", err)
-		return nil
+		return nil, err
 	}
 
 	s.users = make([]models.User, len(users))
@@ -105,23 +92,81 @@ func (s *UserService) snapshot() []models.User {
 		s.users[i] = *u
 	}
 	s.loaded = true
-	return s.users
+	return s.users, nil
 }
 
-// HasUsers implements config.UserCredentialProvider.
+// load reads all users from the database. If there are none, the primary
+// admin user is created from the config credentials, if set.
+func (s *UserService) load(ctx context.Context) ([]*models.User, error) {
+	var users []*models.User
+	if err := s.Repository.WithReadTxn(ctx, func(ctx context.Context) error {
+		var err error
+		users, err = s.Repository.User.All(ctx)
+		return err
+	}); err != nil {
+		return nil, err
+	}
+
+	if len(users) > 0 || !s.hasConfigCredentials() {
+		return users, nil
+	}
+
+	// credentials may have been set in the config file (by setup, the
+	// legacy settings or manually) - create the primary admin user
+	if err := s.Repository.WithTxn(ctx, func(ctx context.Context) error {
+		var err error
+		users, err = s.Repository.User.All(ctx)
+		if err != nil || len(users) > 0 {
+			return err
+		}
+
+		primary, err := s.createPrimaryFromConfig(ctx)
+		if err != nil {
+			return err
+		}
+		if primary != nil {
+			users = append(users, primary)
+		}
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+
+	return users, nil
+}
+
+func (s *UserService) hasConfigCredentials() bool {
+	return s.Config != nil && s.Config.GetUsername() != "" && s.Config.GetPasswordHash() != ""
+}
+
+// cachedUsers returns the cached users, or nil if they are not available.
+func (s *UserService) cachedUsers() []models.User {
+	users, _ := s.snapshot()
+	return users
+}
+
+// HasUsers implements config.UserCredentialProvider. It also returns true if
+// the users could not be loaded, so that authentication stays required and
+// is checked against the (unavailable) user accounts, which denies access.
 func (s *UserService) HasUsers() bool {
-	return len(s.snapshot()) > 0
+	users, err := s.snapshot()
+	return err != nil || len(users) > 0
 }
 
-// All returns all users.
+// All returns all users. It returns no users if they could not be loaded.
 func (s *UserService) All() []models.User {
+	return s.cachedUsers()
+}
+
+// List returns all users, or an error if they could not be loaded.
+func (s *UserService) List() ([]models.User, error) {
 	return s.snapshot()
 }
 
 // ByUsername returns the user with the given (case-insensitive) username.
 func (s *UserService) ByUsername(username string) (models.User, bool) {
 	username = strings.TrimSpace(username)
-	for _, u := range s.snapshot() {
+	for _, u := range s.cachedUsers() {
 		if strings.EqualFold(u.Username, username) {
 			return u, true
 		}
@@ -131,7 +176,7 @@ func (s *UserService) ByUsername(username string) (models.User, bool) {
 
 // ByID returns the user with the given id.
 func (s *UserService) ByID(id int) (models.User, bool) {
-	for _, u := range s.snapshot() {
+	for _, u := range s.cachedUsers() {
 		if u.ID == id {
 			return u, true
 		}
@@ -156,7 +201,7 @@ func (s *UserService) UsernameForAPIKey(apiKey string) (string, bool) {
 	if apiKey == "" {
 		return "", false
 	}
-	for _, u := range s.snapshot() {
+	for _, u := range s.cachedUsers() {
 		if u.APIKey != "" && u.APIKey == apiKey {
 			return u.Username, true
 		}
@@ -524,8 +569,8 @@ func (s *UserService) createPrimaryFromConfig(ctx context.Context) (*models.User
 // for the first time through the legacy general settings.
 func (s *UserService) EnsurePrimaryFromConfig(ctx context.Context) error {
 	s.Invalidate()
-	s.snapshot()
-	return nil
+	_, err := s.snapshot()
+	return err
 }
 
 type userRestorer interface {

@@ -22,9 +22,41 @@ func personaliseConfigResult(ctx context.Context, ret *ConfigResult) {
 		return
 	}
 
-	current := user.Current(ctx)
+	current, _ := user.FromContext(ctx)
+
+	if !current.IsAdmin() {
+		if ret.General != nil {
+			redactConfigGeneral(ret.General)
+		}
+		if ret.Scraping != nil {
+			// may contain a remote browser url including credentials
+			ret.Scraping.ScraperCDPPath = nil
+		}
+	}
+
+	if ret.General != nil && current.LibraryRestricted() {
+		// only show the libraries the user may access
+		allowed := make(map[string]bool)
+		for _, l := range current.Libraries {
+			allowed[l] = true
+		}
+		var stashes []*config.StashConfig
+		for _, sp := range ret.General.Stashes {
+			if allowed[sp.Path] {
+				stashes = append(stashes, sp)
+			}
+		}
+		ret.General.Stashes = stashes
+	}
+
 	u, ok := users.ByID(current.ID)
 	if !ok {
+		// never return the legacy (primary admin) credentials instead
+		if ret.General != nil {
+			ret.General.Username = ""
+			ret.General.Password = ""
+			ret.General.APIKey = ""
+		}
 		return
 	}
 
@@ -34,25 +66,6 @@ func personaliseConfigResult(ctx context.Context, ret *ConfigResult) {
 		ret.General.Username = u.Username
 		ret.General.Password = u.PasswordHash
 		ret.General.APIKey = u.APIKey
-
-		if !current.IsAdmin() {
-			redactConfigGeneral(ret.General)
-		}
-
-		if current.LibraryRestricted() {
-			// only show the libraries the user may access
-			allowed := make(map[string]bool)
-			for _, l := range current.Libraries {
-				allowed[l] = true
-			}
-			var stashes []*config.StashConfig
-			for _, sp := range ret.General.Stashes {
-				if allowed[sp.Path] {
-					stashes = append(stashes, sp)
-				}
-			}
-			ret.General.Stashes = stashes
-		}
 	}
 }
 
@@ -195,4 +208,14 @@ func checkSavedFilterWritable(ctx context.Context, qb models.SavedFilterReader, 
 	}
 
 	return existing, nil
+}
+
+// canReadPluginSettings returns true if the current user may read the stored
+// plugin settings, which often contain credentials for external services.
+func canReadPluginSettings(ctx context.Context) bool {
+	if !manager.GetInstance().Users.HasUsers() {
+		return true
+	}
+	u, ok := user.FromContext(ctx)
+	return ok && u.IsAdmin()
 }

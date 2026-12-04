@@ -19,7 +19,10 @@ var ErrForbidden = errors.New("forbidden")
 // requireRole returns an error if the current user does not have at least the
 // provided role.
 func requireRole(ctx context.Context, role user.Role) error {
-	u := user.Current(ctx)
+	u, ok := user.FromContext(ctx)
+	if !ok {
+		return fmt.Errorf("%w: not authenticated", ErrForbidden)
+	}
 	if !u.Role.AtLeast(role) {
 		return fmt.Errorf("%w: requires role %s", ErrForbidden, role)
 	}
@@ -254,7 +257,12 @@ func authorizationMiddleware(ctx context.Context, next graphql.Resolver) (interf
 		return next(ctx)
 	}
 
-	u := user.Current(ctx)
+	u, ok := user.FromContext(ctx)
+	if !ok {
+		// every request carries a user - deny if it is missing
+		logger.Warnf("request without user denied %s.%s", fc.Object, fc.Field.Name)
+		return nil, fmt.Errorf("%w: not authenticated", ErrForbidden)
+	}
 
 	var args map[string]interface{}
 	if oc := graphql.GetOperationContext(ctx); oc != nil && fc.Field.Field != nil {
